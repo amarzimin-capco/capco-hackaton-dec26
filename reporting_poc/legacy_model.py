@@ -1,19 +1,31 @@
-"""Records as they appear in the two legacy extracts."""
+"""Original CSV records, including headers and source metadata."""
 
 from dataclasses import dataclass
-from decimal import Decimal
+
+LOANS_FILE = "ifrs_legacy_financials.csv"
+EMISSIONS_FILE = "issb_legacy_sustainability.csv"
+SCOPE_COLUMNS = (
+    "scope_1_financed_emissions_tco2e",
+    "scope_2_financed_emissions_tco2e",
+    "scope_3_financed_emissions_tco2e",
+)
+LOAN_COLUMNS = (
+    "source_file", "source_record_id", "bank_id", "bank_name", "portfolio_year",
+    "reporting_date", "loan_id", "borrower_id", "borrower_name", "legacy_industry_code",
+    "asset_class", "gross_exposure_gbp", "currency",
+)
+EMISSIONS_COLUMNS = (
+    "source_file", "source_record_id", "bank_id", "portfolio_year", "loan_id",
+    "emissions_reporting_year", *SCOPE_COLUMNS, "emissions_data_source",
+    "verification_status", "calculation_method",
+)
 
 
 @dataclass(frozen=True)
-class LegacyLoan:
-    facility_no: str
-    sector_cd: str
-    drawn_gbp: Decimal
+class SourceTable:
+    filename: str
+    columns: tuple[str, ...]
+    rows: tuple[dict[str, str], ...]
 
-
-@dataclass(frozen=True)
-class LegacyEmissions:
-    loan_ref: str
-    scope_1_tco2e: Decimal | None
-    scope_2_tco2e: Decimal | None
-    scope_3_tco2e: Decimal | None
+    def by_loan_id(self) -> dict[str, dict[str, str]]:
+        return {row["loan_id"].strip(): row for row in self.rows}

@@ -1,0 +1,4 @@
+source_file,source_record_id,bank_id,bank_name,portfolio_year,reporting_date,loan_id,borrower_id,borrower_name,legacy_industry_code,asset_class,gross_exposure_gbp,currency
+ifrs_legacy_financials.csv,FIN-2026-001,MBUK,Meridian Bank UK,2026,2026-11-30,LN-2026-001,BOR-001,ForgeWorks Manufacturing Ltd,MFG,Corporate loan,100000,GBP
+ifrs_legacy_financials.csv,FIN-2026-002,MBUK,Meridian Bank UK,2026,2026-11-30,LN-2026-002,BOR-002,Precision Components Group Ltd,MFG,Corporate loan,200000,GBP
+ifrs_legacy_financials.csv,FIN-2026-003,MBUK,Meridian Bank UK,2026,2026-11-30,LN-2026-003,BOR-003,HighStreet Retail Group Ltd,RTL,Corporate loan,300000,GBP

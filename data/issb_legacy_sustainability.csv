@@ -1,0 +1,3 @@
+source_file,source_record_id,bank_id,portfolio_year,loan_id,emissions_reporting_year,scope_1_financed_emissions_tco2e,scope_2_financed_emissions_tco2e,scope_3_financed_emissions_tco2e,emissions_data_source,verification_status,calculation_method
+issb_legacy_sustainability.csv,ESG-2026-001,MBUK,2026,LN-2026-001,2026,18.0,0.0,42.0,Synthetic borrower disclosure,Illustrative - not externally verified,Pre-calculated financed emissions supplied to prototype
+issb_legacy_sustainability.csv,ESG-2026-002,MBUK,2026,LN-2026-003,2026,6.0,4.0,30.0,Synthetic ESG provider estimate,Illustrative - not externally verified,Pre-calculated financed emissions supplied to prototype
