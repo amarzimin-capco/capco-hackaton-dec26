@@ -1,448 +1,360 @@
-"""ISSB Compass: from original records and target fields to illustrative extracts."""
+"""ISSB Compass Streamlit entry point."""
 
-from collections import Counter
 from decimal import Decimal
 
 import streamlit as st
 
 from reporting_poc.assessment import AUTOMATION_OPPORTUNITIES, FieldAssessment, assess_target
-from reporting_poc.gap_analysis import EmissionsGap, find_emissions_gaps
+from reporting_poc.charts import completeness_chart, exposure_chart, gap_chart, loan_chart, scope_chart
+from reporting_poc.gap_analysis import EmissionsGap
 from reporting_poc.legacy_model import SCOPE_COLUMNS, SourceTable
-from reporting_poc.mapping import INDUSTRY_NAMES, map_loans, simulate_remediation
-from reporting_poc.reporting import (
-    LoanTrace,
-    ReportingView,
-    build_reporting_view,
-    emissions_extract,
-    exposure_extract,
-    summarise,
-    summarise_by_industry,
-)
-from reporting_poc.standard_model import FinancedEmissions, ReportingLoan
+from reporting_poc.mapping import map_loans
+from reporting_poc.model_view import canonical_row, render_standardised
+from reporting_poc.presentation import gbp, percent, tonnes
+from reporting_poc.reporting import ReportingView, build_reporting_view, emissions_extract, exposure_extract
+from reporting_poc.rules import SUBSECTORS
+from reporting_poc.standard_model import ReportingLoan, SCOPE_LABELS
 from reporting_poc.synthetic_data import load_demo_data
-from reporting_poc.target_model import ENTITIES, MAPPING_ACTIONS, TargetCatalogue, load_target_catalogue
-from reporting_poc.validation import SourceValidationError, reconcile_exposure
+from reporting_poc.target_model import ENTITIES, MAPPING_ACTIONS, load_target_catalogue
+from reporting_poc.validation import SourceValidationError
 
-SCOPE_LABELS = ("Scope 1", "Scope 2", "Scope 3")
-TABS = ("Legacy data", "Ideal data model", "Gap & automation", "Reporting")
-
-
-def _gbp(amount: Decimal) -> str:
-    return f"£{amount:,.0f}"
-
-
-def _percent(amount: Decimal | None) -> str:
-    return "N/A" if amount is None else f"{amount:.1f}%"
-
-
-def _emissions(amount: Decimal | None) -> str:
-    return "Missing" if amount is None else f"{amount:,.1f}"
-
-
-def _scope_cells(scopes: FinancedEmissions) -> dict[str, str]:
-    return {label: _emissions(value) for label, value in zip(SCOPE_LABELS, scopes.scopes, strict=True)}
+TABS = ("Legacy data", "Standardised model", "Gap & automation", "Reporting")
+ALL = "All manufacturing"
 
 
 def _source_profile(source: SourceTable) -> list[dict]:
     return [
         {
             "Source column": column,
-            "Populated records": sum(bool(row[column].strip()) for row in source.rows),
+            "Populated records": sum(row[column].strip() != "" for row in source.rows),
             "Total records": len(source.rows),
         }
         for column in source.columns
     ]
 
 
-def _render_legacy(
-    financial: SourceTable, emissions: SourceTable, loans: tuple[ReportingLoan, ...]
-) -> None:
-    st.header("Two legacy sources feed the same portfolio")
-    st.caption("The financial extract defines the portfolio. The sustainability extract supplies financed emissions.")
-    financial_panel, emissions_panel = st.columns(2)
-
-    with financial_panel.container(border=True):
-        st.subheader("Financial source")
-        st.code(financial.filename, language=None)
-        st.write(f"**{len(financial.rows)} loan records** · {len(financial.columns)} columns")
-        st.dataframe(
-            [
-                {
-                    "Loan ID": row["loan_id"],
-                    "Legacy industry code": row["legacy_industry_code"],
-                    "Gross exposure": _gbp(Decimal(row["gross_exposure_gbp"])),
-                }
-                for row in financial.rows
-            ],
-            hide_index=True,
-        )
-        with st.expander("Financial source columns and profile"):
-            st.dataframe(financial.rows, hide_index=True, key="original_financial")
-            st.dataframe(_source_profile(financial), hide_index=True, key="financial_profile")
-
-    with emissions_panel.container(border=True):
-        st.subheader("Sustainability source")
-        st.code(emissions.filename, language=None)
-        st.write(f"**{len(emissions.rows)} emissions records** · {len(emissions.columns)} columns")
-        st.dataframe(
-            [
-                {
-                    "Loan ID": row["loan_id"],
-                    **{
-                        label: _emissions(Decimal(row[column])) if row[column].strip() else "Missing"
-                        for label, column in zip(SCOPE_LABELS, SCOPE_COLUMNS, strict=True)
-                    },
-                }
-                for row in emissions.rows
-            ],
-            hide_index=True,
-        )
-        st.caption("Supplied financed emissions in tCO₂e")
-        with st.expander("Sustainability source columns and profile"):
-            st.dataframe(emissions.rows, hide_index=True, key="original_emissions")
-            st.dataframe(_source_profile(emissions), hide_index=True, key="emissions_profile")
-
-    baseline = summarise(loans)
-    gap_exposure = baseline.gross_exposure_gbp - baseline.covered_exposure_gbp
-    if gap_exposure:
-        st.info(f"{_gbp(gap_exposure)} of loan exposure has incomplete financed-emissions inputs.")
-
-
-def _render_ideal(catalogue: TargetCatalogue) -> None:
-    st.header("Independent target model")
-    st.caption(
-        "Proposed technical design. Integration keys, source lineage and reporting controls are implementation choices."
-    )
-
-    left, middle, right = st.columns(3)
+def _legacy(financial: SourceTable, emissions: SourceTable, view: ReportingView) -> None:
+    st.header("Two source files describe one loan portfolio")
+    st.caption("The financial extract anchors exposure. The sustainability extract contributes supplied financed emissions where a record matches.")
+    left, right = st.columns(2)
     with left.container(border=True):
-        st.markdown("**Borrower**")
-        st.caption("Borrower ID, name and readable industry")
-    with middle.container(border=True):
-        st.markdown("**Financial exposure**")
-        st.caption("Loan ID, borrower ID, asset class and gross exposure")
+        st.subheader("Financial source")
+        st.caption(financial.filename)
+        st.metric("Financial loans", len(financial.rows), help="One row per funded corporate loan.")
+        st.write(f"**{gbp(view.total.gross_exposure_gbp)}** gross exposure · "
+                 f"Legacy sub-sector codes {', '.join(sorted({row['legacy_subsector_code'] for row in financial.rows}))}")
+        st.dataframe(
+            [{"Loan ID": row["loan_id"], "Legacy sub-sector": row["legacy_subsector_code"],
+              "gross_exposure_gbp": gbp(Decimal(row["gross_exposure_gbp"]))} for row in financial.rows[:3]],
+            hide_index=True,
+        )
+        with st.expander("Financial records and column profile"):
+            st.dataframe(financial.rows, hide_index=True)
+            st.dataframe(_source_profile(financial), hide_index=True)
     with right.container(border=True):
-        st.markdown("**Financed emissions**")
-        st.caption("Loan ID, supplied scope values and evidence metadata")
-
-    st.caption("Each borrower can have multiple loans. Each loan can have zero or one emissions record.")
-    with st.container(border=True):
-        st.markdown("**Shared canonical loan model**")
-        st.write("Retain source lineage and apply reporting controls for coverage, gaps and reconciliation.")
-        st.caption("Feeds the illustrative IFRS 7 exposure and IFRS S2 financed-emissions extracts.")
-
-    entity = st.selectbox("Target entity", ("All entities", *ENTITIES), key="target_entity")
-    st.caption(f"{len(catalogue.fields)} selected target elements · catalogue v{catalogue.version}")
-    st.dataframe(
-        [
-            {
-                "Entity": field.entity,
-                "Target field": field.field,
-                "Definition": field.definition,
-                "Data type": field.data_type,
-                "Unit": field.unit,
-                "Grain": field.grain,
-                "Validation": field.validation,
-                "Reporting relevance": field.reporting_relevance,
-            }
-            for field in catalogue.fields
-            if entity in ("All entities", field.entity)
-        ],
-        hide_index=True,
-        key="target_catalogue",
-    )
-    st.markdown(" · ".join(f"[{name}]({catalogue.references[name]})" for name in ("IFRS 7", "IFRS S2")))
+        st.subheader("Sustainability source")
+        st.caption(emissions.filename)
+        st.metric("Sustainability rows", len(emissions.rows), help="Supplied inputs with a raw unit per row.")
+        st.write(f"**{view.total.complete_loan_count}** complete · Units "
+                 f"{', '.join(sorted({row['emissions_unit'] for row in emissions.rows}))}")
+        preview = [row for row in emissions.rows if row["loan_id"][-3:] in ("001", "005", "007")]
+        st.dataframe(
+            [{"Loan ID": row["loan_id"], "Raw unit": row["emissions_unit"],
+              **{label: row[column] if row[column].strip() != "" else "Missing"
+                 for label, column in zip(SCOPE_LABELS, SCOPE_COLUMNS, strict=True)}}
+             for row in preview],
+            hide_index=True,
+        )
+        with st.expander("Sustainability records and column profile"):
+            st.dataframe(emissions.rows, hide_index=True)
+            st.dataframe(_source_profile(emissions), hide_index=True)
+    if view.gaps:
+        st.subheader("Gaps carried into the shared model")
+        _gap_table(view.gaps)
+    st.caption("A shared model applies the same matching, conversion and completeness rules to both reporting extracts.")
 
 
-def _render_gap_table(gaps: tuple[EmissionsGap, ...], key: str) -> None:
+def _gap_table(gaps: tuple[EmissionsGap, ...]) -> None:
     if not gaps:
-        st.success("All loans in this view have all three scope inputs.")
+        st.success("All selected loans have three supplied scopes in this scenario.")
         return
     st.dataframe(
         [
             {
-                "Loan ID": gap.loan_id,
-                "Borrower": gap.borrower_name,
-                "Industry": gap.industry,
-                "Affected exposure": _gbp(gap.affected_exposure_gbp),
-                "Gap reason": gap.gap_reason,
-                "Data needed": gap.data_needed,
-                "Financial source ID": gap.financial_source_record_id,
+                "Loan ID": gap.loan_id, "Borrower": gap.borrower_name, "Sub-sector": gap.manufacturing_subsector,
+                "Gap type": gap.gap_type, "Affected exposure": gbp(gap.affected_exposure_gbp),
+                "Missing fields": ", ".join(gap.missing_scopes), "Action": gap.data_needed,
+                "Responsible role": gap.responsible_role, "Financial source ID": gap.financial_source_record_id,
+                "Emissions source ID": gap.emissions_source_record_id or "No match",
             }
             for gap in gaps
         ],
         hide_index=True,
-        key=key,
     )
 
 
-def _assessment_row(row: FieldAssessment) -> dict:
+def _assessment_status(row: FieldAssessment) -> str:
+    if row.computable is not None:
+        return "Computable" if row.computable else "Unavailable"
     if row.column_present is None:
-        structural = "Derived"
-    elif row.column_present:
-        structural = "Column present"
-    else:
-        structural = "Column missing"
-    populated = "N/A"
-    if row.populated_loan_count is not None:
-        populated = f"{row.populated_loan_count}/{row.total_loan_count}"
-    return {
-        "Source": row.target.source_file,
-        "Source field": row.target.source_field,
-        "Target field": row.target.field,
-        "Mapping action": row.action,
-        "Structural availability": structural,
-        "Loans with a value": populated,
-        "Transformation": row.target.transformation,
-        "Recommended action": row.recommendation,
-    }
+        return "Derived control"
+    if not row.column_present:
+        return "Missing column"
+    return "Incomplete values" if row.missing_loan_ids else "Complete values"
 
 
-def _render_assessment(assessment: tuple[FieldAssessment, ...], baseline: tuple[ReportingLoan, ...]) -> None:
-    st.header("Source-to-target assessment")
-    st.caption("Baseline comparison uses the original CSVs. Column availability and record completeness are tracked separately.")
-    counts = Counter(row.action for row in assessment)
-    for column, action in zip(st.columns(4), MAPPING_ACTIONS[:-1], strict=True):
-        column.metric(action, counts[action])
-
-    action = st.selectbox("Mapping action", ("All actions", *MAPPING_ACTIONS), key="mapping_action")
-    missing_records = st.checkbox("Only fields with missing records", key="missing_records")
-    visible = [
-        _assessment_row(row) for row in assessment
-        if action in ("All actions", row.action) and (not missing_records or row.missing_loan_ids)
+def _gap_and_automation(rows: tuple[FieldAssessment, ...], view: ReportingView) -> None:
+    st.header("Where the source data falls short")
+    gaps, exposure, matched, complete = st.columns(4)
+    gaps.metric("Loans with gaps", len(view.gaps))
+    exposure.metric("Uncovered exposure", gbp(view.total.uncovered_exposure_gbp))
+    matched_count = sum(trace.canonical.matched_emissions_record for trace in view.traces)
+    matched.metric("Matched records", f"{matched_count}/{view.total.loan_count}")
+    complete.metric("Three scopes supplied", f"{view.total.complete_loan_count}/{view.total.loan_count}")
+    complete_share = (Decimal(100) * view.total.complete_loan_count / view.total.loan_count
+                      if view.total.loan_count else None)
+    st.caption(f"Baseline complete-loan share {percent(complete_share)}. Evidence and methodology require separate review.")
+    fields = {row.target.field: row for row in rows}
+    completeness = [
+        {
+            "Field": label,
+            "Populated loans": fields[f"scope_{index}_tco2e"].populated_loan_count,
+            "Total loans": fields[f"scope_{index}_tco2e"].total_loan_count,
+        }
+        for index, label in enumerate(SCOPE_LABELS, start=1)
+        if f"scope_{index}_tco2e" in fields and fields[f"scope_{index}_tco2e"].populated_loan_count is not None
     ]
-    if visible:
-        st.dataframe(visible, hide_index=True, key="field_assessment")
+    st.vega_lite_chart(spec=completeness_chart(completeness), width="stretch")
+    _gap_table(view.gaps)
+    st.subheader("Field mapping and completeness")
+    entity_filter, action_filter, status_filter = st.columns(3)
+    entity = entity_filter.selectbox("Entity", ("All entities", *ENTITIES), key="assessment_entity")
+    action = action_filter.selectbox("Mapping action", ("All actions", *MAPPING_ACTIONS), key="mapping_action")
+    status = status_filter.selectbox(
+        "Availability and completeness",
+        ("All statuses", "Incomplete values", "Complete values", "Missing column", "Computable", "Unavailable", "Derived control"),
+        key="mapping_status",
+    )
+    shown = []
+    for row in rows:
+        field = row.target
+        availability = _assessment_status(row)
+        if entity not in ("All entities", field.entity) or action not in ("All actions", row.action):
+            continue
+        if status not in ("All statuses", availability):
+            continue
+        shown.append({
+            "Entity": field.entity, "Source": field.source_file, "Source field": field.source_field,
+            "Target field": field.field, "Target type / unit": f"{field.data_type} / {field.unit}",
+            "Mapping action": row.action,
+            "Structural availability": "Derived" if row.column_present is None else ("Present" if row.column_present else "Missing"),
+            "Loans with a value": f"{row.populated_loan_count}/{row.total_loan_count}" if row.populated_loan_count is not None else "N/A",
+            "Status": availability, "Rule": field.rule_description, "Validation": field.validation,
+            "Recommended action": row.recommendation,
+        })
+    if shown:
+        st.dataframe(shown, hide_index=True)
     else:
         st.info("No fields match these filters.")
 
-    gaps = find_emissions_gaps(baseline)
-    missing_fields = sum(bool(row.missing_loan_ids) for row in assessment)
-    st.subheader("Record-level gaps")
-    st.write(f"**Affected target fields** {missing_fields} · **Loans with gaps** {len(gaps)}")
-    _render_gap_table(gaps, "baseline_gaps")
-    st.caption("Reporting owners must review the verification and calculation method of supplied evidence.")
-
-    st.subheader("Automation opportunities")
+    st.subheader("Automation and remaining decisions")
     st.dataframe(
         [
             {
-                "Process": item.process,
-                "Current manual work": item.manual_challenge,
-                "Automated approach": item.approach,
-                "Status": item.status,
-                "Human or external dependency": item.dependency,
+                "Process": item.process, "Current manual work": item.manual_challenge,
+                "Automated approach": item.approach, "Status": item.status, "Human or external dependency": item.dependency,
             }
             for item in AUTOMATION_OPPORTUNITIES
         ],
         hide_index=True,
-        key="automation_matrix",
     )
+    st.caption("Data owners supply missing emissions. Reporting owners review verification and methodology and approve the production taxonomy.")
 
 
 def _reset_simulation() -> None:
     st.session_state.simulate_remediation = False
 
 
-def _trace_fields(values: dict, key: str) -> None:
+def _trace_fields(values: dict) -> None:
     st.dataframe(
-        [{"Field": name, "Value": str(value) if value is not None else "Missing"} for name, value in values.items()],
+        [{"Field": key, "Value": str(value) if value not in (None, "") else "Missing"}
+         for key, value in values.items()],
         hide_index=True,
-        key=key,
     )
 
 
-def _render_trace(traces: tuple[LoanTrace, ...]) -> None:
-    st.subheader("Trace a result back to source")
-    st.caption("Every row below contributes to exposure. Only covered rows contribute emissions and covered exposure.")
-    st.dataframe(
-        [
-            {
-                "Loan ID": loan.loan_id,
-                "Industry": loan.industry,
-                "Exposure contribution": _gbp(loan.gross_exposure_gbp),
-                "Financial source ID": loan.financial_source_record_id,
-                "Original emissions ID": loan.emissions_source_record_id or "Missing",
-                "Hypothetical record ID": loan.scenario_record_id or "",
-                "Coverage": "Covered" if loan.is_emissions_covered else "Uncovered",
-            }
-            for loan in (trace.canonical for trace in traces)
-        ],
-        hide_index=True,
-        key="contributing_loans",
-    )
-    if not traces:
+def _trace(view: ReportingView) -> None:
+    st.subheader("Trace the selected exposure to source")
+    if not view.traces:
+        st.info("No loans in this view.")
         return
-
-    by_loan = {trace.canonical.loan_id: trace for trace in traces}
-    default = next((index for index, trace in enumerate(traces) if not trace.canonical.is_emissions_covered), 0)
-    selected = st.selectbox("Loan to trace", tuple(by_loan), index=default, key="trace_loan")
-    trace = by_loan[selected]
+    st.dataframe(
+        [{
+            "Loan ID": loan.loan_id, "Sub-sector": loan.manufacturing_subsector,
+            "Gross exposure contribution": gbp(loan.gross_exposure_gbp),
+            "Financial source ID": loan.financial_source_record_id,
+            "Original emissions ID": loan.emissions_source_record_id or "No match",
+            "Hypothetical record ID": loan.scenario_record_id or "",
+            "Coverage": loan.coverage_state,
+        } for loan in (trace.canonical for trace in view.traces)],
+        hide_index=True,
+    )
+    by_id = {trace.canonical.loan_id: trace for trace in view.traces}
+    default = next((index for index, item in enumerate(view.traces) if item.canonical.gap_reason), 0)
+    if st.session_state.get("trace_loan") not in by_id:
+        st.session_state.trace_loan = tuple(by_id)[default]
+    selected = st.selectbox("Loan to trace", tuple(by_id), key="trace_loan")
+    trace = by_id[selected]
     loan = trace.canonical
-    original_financial, original_emissions, canonical = st.columns(3)
-    with original_financial.container(border=True):
+    left, middle, right = st.columns(3)
+    with left.container(border=True):
         st.markdown("**Original financial record**")
-        _trace_fields(trace.financial_row, "trace_financial")
-    with original_emissions.container(border=True):
-        st.markdown("**Original emissions record**")
+        _trace_fields(trace.financial_row)
+    with middle.container(border=True):
+        st.markdown("**Original sustainability record**")
         if trace.original_emissions_row is None:
             st.info("No matching original emissions record.")
         else:
-            _trace_fields(trace.original_emissions_row, "trace_emissions")
-    with canonical.container(border=True):
+            _trace_fields(trace.original_emissions_row)
+    with right.container(border=True):
         st.markdown("**Canonical reporting record**")
-        _trace_fields(
-            {
-                "Loan ID": loan.loan_id,
-                "Borrower": f"{loan.borrower_name} ({loan.borrower_id})",
-                "Industry": loan.industry,
-                "Asset class": loan.asset_class,
-                "Gross exposure": _gbp(loan.gross_exposure_gbp),
-                "Reporting date": loan.reporting_date.isoformat(),
-                **_scope_cells(loan.financed_emissions),
-                "Emissions reporting year": loan.emissions_reporting_year,
-                "Covered": "Yes" if loan.is_emissions_covered else "No",
-                "Financial source file": loan.financial_source_file,
-                "Financial source ID": loan.financial_source_record_id,
-                "Original emissions file": loan.emissions_source_file,
-                "Original emissions ID": loan.emissions_source_record_id,
-                "Effective emissions source": loan.emissions_source,
-                "Hypothetical record ID": loan.scenario_record_id,
-                "Verification": loan.verification_status,
-                "Calculation method": loan.calculation_method,
-                **({"Gap reason": loan.gap_reason, "Data needed": loan.data_needed} if loan.gap_reason else {}),
-            },
-            "trace_canonical",
+        scopes = {}
+        for label, value in zip(SCOPE_LABELS, loan.financed_emissions.scopes, strict=True):
+            scopes[f"{label} (tCO₂e)"] = tonnes(value)
+            scopes[f"{label} origin"] = loan.scope_origin(label, value)
+        _trace_fields({
+            "Loan ID": loan.loan_id, "Sub-sector": loan.manufacturing_subsector,
+            "Gross exposure": gbp(loan.gross_exposure_gbp), "Maturity date": loan.maturity_date,
+            "Financial source ID": loan.financial_source_record_id,
+            "Original emissions ID": loan.emissions_source_record_id,
+            "Original emissions unit": loan.source_emissions_unit, **scopes,
+            "Coverage": loan.coverage_state,
+            "Emissions contribution (tCO₂e)": tonnes(loan.financed_emissions.total_tco2e) if loan.is_emissions_covered else "Excluded",
+            "Gap reason": loan.gap_reason or "None",
+            "Original emissions source": loan.emissions_source, "Original verification": loan.verification_status,
+            "Original calculation method": loan.calculation_method,
+            **({"Simulation": f"{loan.scenario_record_id} · illustrative, unverified"} if loan.scenario_record_id else {}),
+        })
+    with st.expander("All canonical loan fields"):
+        st.dataframe([canonical_row(trace)], hide_index=True)
+
+
+def _charts(view: ReportingView) -> None:
+    left, right = st.columns(2)
+    with left:
+        st.vega_lite_chart(spec=exposure_chart(view), width="stretch")
+    with right:
+        if view.total.complete_loan_count:
+            st.vega_lite_chart(spec=scope_chart(view), width="stretch")
+        else:
+            st.info("Supplied emissions by scope are unavailable. This selection has no covered loans.")
+        st.caption("Only complete loans contribute scope values. Partial and missing inputs stay out of emissions totals.")
+    left, right = st.columns(2)
+    with left:
+        if view.total.gross_exposure_gbp:
+            st.vega_lite_chart(spec=gap_chart(view), width="stretch")
+        else:
+            st.info("Exposure shares are unavailable because gross exposure is zero.")
+        st.dataframe(
+            [{"Exposure status": status, "Gross exposure": gbp(amount)} for status, amount in view.exposure_by_status.items()],
+            hide_index=True,
         )
+        st.markdown("**Exposure by synthetic data source**")
+        st.dataframe(
+            [{"Source": source, "Gross exposure": gbp(amount)} for source, amount in view.source_mix.items()],
+            hide_index=True,
+        )
+    with right:
+        sort = st.selectbox("Sort covered loans", ("Highest emissions first", "Loan ID"), key="loan_sort")
+        if view.total.complete_loan_count:
+            st.vega_lite_chart(spec=loan_chart(view, sort == "Highest emissions first"), width="stretch")
+        else:
+            st.info("Loan-level emissions are unavailable. Review the gap table for this selection.")
 
 
-def _render_reporting(
-    financial: SourceTable, emissions: SourceTable, baseline: tuple[ReportingLoan, ...]
-) -> None:
-    st.header("Two illustrative extracts from one loan model")
+def _reporting(financial: SourceTable, emissions: SourceTable, loans: tuple[ReportingLoan, ...]) -> None:
+    st.header("Manufacturing exposure and financed emissions")
+    st.caption("At 30 November 2026 · GBP and tCO₂e · Internal illustrative sub-sector breakdown")
+    selection = st.selectbox("Manufacturing sub-sector", (ALL, *SUBSECTORS.values()), key="report_subsector")
     scenario, reset = st.columns([3, 1])
-    simulate = scenario.toggle("Simulate supplying the missing record", key="simulate_remediation")
+    simulate = scenario.toggle("Simulate supplied missing data", key="simulate_remediation")
     reset.button("Reset to baseline", on_click=_reset_simulation, disabled=not simulate, key="reset_simulation")
+    view = build_reporting_view(loans, financial, emissions, None if selection == ALL else selection, simulate=simulate)
+
     if simulate:
         st.warning(
-            "Hypothetical, unverified record SIM-2026-002 supplies 30.0 / 10.0 / 60.0 tCO₂e. "
-            "The higher total reflects newly supplied data. Environmental performance is outside this scenario."
+            "Hypothetical and unverified · SIM-2026-002 supplies 30 / 10 / 60 tCO₂e. "
+            "SIM-2026-007 supplies 44 tCO₂e for Scope 3. Higher totals reflect added data."
+        )
+        st.caption(
+            f"Baseline → simulated · coverage {percent(view.baseline.coverage_percent)} → "
+            f"{percent(view.total.coverage_percent)} · supplied emissions "
+            f"{tonnes(view.baseline.financed_emissions.total_tco2e)} → "
+            f"{tonnes(view.total.financed_emissions.total_tco2e)} tCO₂e"
         )
 
-    selection = st.selectbox("Industry", ("All", *INDUSTRY_NAMES.values()), key="report_industry")
-    industry = None if selection == "All" else selection
-    loans = simulate_remediation(baseline) if simulate else baseline
-    view = build_reporting_view(loans, financial, emissions, industry)
+    gross, covered, coverage = st.columns(3)
+    uncovered, complete, supplied = st.columns(3)
+    total = view.total
+    gross.metric("Gross exposure", gbp(total.gross_exposure_gbp))
+    covered.metric("Covered exposure", gbp(total.covered_exposure_gbp))
+    coverage.metric("Exposure coverage", percent(total.coverage_percent))
+    uncovered.metric("Uncovered exposure", gbp(total.uncovered_exposure_gbp))
+    complete.metric("Complete loans", f"{total.complete_loan_count}/{total.loan_count}")
+    supplied.metric("Supplied emissions (tCO₂e)", tonnes(total.financed_emissions.total_tco2e)
+                    if total.complete_loan_count else "Unavailable")
+    st.caption("Coverage uses gross exposure with all three numeric scopes. Evidence and methodology still need review.")
+    _charts(view)
 
-    exposure, covered, coverage, emissions_kpi = st.columns(4)
-    exposure.metric("Gross exposure", _gbp(view.total.gross_exposure_gbp))
-    covered.metric("Covered exposure", _gbp(view.total.covered_exposure_gbp))
-    coverage.metric(
-        "Emissions-data coverage", _percent(view.total.coverage_percent),
-        help="Gross exposure of loans with all three numeric scopes divided by gross exposure in this view.",
-    )
-    emissions_kpi.metric("Supplied emissions (tCO₂e)", _emissions(view.total.financed_emissions.total_tco2e))
-
-    _render_extracts(view)
-    st.subheader("Reporting data gaps")
-    _render_gap_table(view.gaps, "reporting_gaps")
-    _render_trace(view.traces)
-
-
-def _render_extracts(view: ReportingView) -> None:
     st.subheader("Illustrative IFRS 7 exposure extract")
     st.dataframe(
-        [
-            {"Industry": row["industry"], "Loan count": row["loan_count"], "Gross exposure": _gbp(row["gross_exposure_gbp"])}
-            for row in exposure_extract(view)
-        ],
+        [{"Sub-sector": row["subsector"], "Loan count": row["loan_count"],
+          "Gross exposure": gbp(row["gross_exposure_gbp"])} for row in exposure_extract(view)],
         hide_index=True,
-        key="exposure_extract",
     )
-
     st.subheader("Illustrative IFRS S2 financed-emissions extract")
-    st.caption("Bank Scope 3, Category 15, with supplied financed emissions shown by borrower scope in tCO₂e.")
     st.dataframe(
-        [
-            {
-                "Industry": row["industry"],
-                "Gross exposure": _gbp(row["gross_exposure_gbp"]),
-                "Covered exposure": _gbp(row["covered_exposure_gbp"]),
-                "Coverage": _percent(row["coverage_pct"]),
-                "Scope 1 (tCO₂e)": _emissions(row["scope_1_tco2e"]),
-                "Scope 2 (tCO₂e)": _emissions(row["scope_2_tco2e"]),
-                "Scope 3 (tCO₂e)": _emissions(row["scope_3_tco2e"]),
-                "Total (tCO₂e)": _emissions(row["total_financed_emissions_tco2e"]),
-            }
-            for row in emissions_extract(view)
-        ],
+        [{
+            "Sub-sector": row["subsector"], "Asset class": row["asset_class"],
+            "Gross exposure": gbp(row["gross_exposure_gbp"]), "Covered exposure": gbp(row["covered_exposure_gbp"]),
+            "Coverage": percent(row["coverage_pct"]),
+            "Scope 1 (tCO₂e)": tonnes(row["scope_1_tco2e"], empty="Unavailable"),
+            "Scope 2 (tCO₂e)": tonnes(row["scope_2_tco2e"], empty="Unavailable"),
+            "Scope 3 (tCO₂e)": tonnes(row["scope_3_tco2e"], empty="Unavailable"),
+            "Total (tCO₂e)": tonnes(row["total_financed_emissions_tco2e"], empty="Unavailable"),
+        } for row in emissions_extract(view)],
         hide_index=True,
-        key="emissions_extract",
     )
-
-    if view.by_industry:
-        exposure_chart, emissions_chart = st.columns(2)
-        with exposure_chart:
-            st.markdown("**Exposure and data coverage by industry**")
-            st.bar_chart(
-                [
-                    {
-                        "Industry": industry,
-                        "Gross exposure": int(summary.gross_exposure_gbp),
-                        "Covered exposure": int(summary.covered_exposure_gbp),
-                    }
-                    for industry, summary in view.by_industry.items()
-                ],
-                x="Industry",
-                y=["Gross exposure", "Covered exposure"],
-                y_label="GBP",
-                stack=False,
-                height=200,
-            )
-        with emissions_chart:
-            st.markdown("**Supplied financed emissions by scope**")
-            scopes = [
-                {"Scope": label, "Emissions": float(value)}
-                for label, value in zip(SCOPE_LABELS, view.total.financed_emissions.scopes, strict=True)
-                if value is not None
-            ]
-            if scopes:
-                st.bar_chart(scopes, x="Scope", y="Emissions", y_label="tCO₂e", height=200)
-            else:
-                st.info("No covered emissions data in this view.")
+    st.caption("Supplied financed emissions are bank Scope 3, Category 15, broken down by borrower scope. Figures use the complete-case convention.")
+    st.subheader("Reporting gaps")
+    _gap_table(view.gaps)
+    _trace(view)
 
 
 def main() -> None:
     st.set_page_config(page_title="ISSB Compass", layout="wide")
-    st.title("ISSB Compass")
+    st.title("ISSB Compass | Meridian Bank UK | Manufacturing | 2026")
+    st.markdown("**From fragmented legacy data to a shared reporting model**")
     st.caption("Synthetic data. Illustrative extracts only. Compliance assessment is outside the demo scope.")
-
     try:
         financial, emissions = load_demo_data()
         catalogue = load_target_catalogue()
-        baseline = map_loans(financial, emissions)
-        assessment = assess_target(catalogue, financial, emissions)
-        by_industry = summarise_by_industry(baseline)
-        reconcile_exposure(
-            financial, sum((row.gross_exposure_gbp for row in by_industry.values()), Decimal(0))
-        )
+        loans = map_loans(financial, emissions)
+        baseline = build_reporting_view(loans, financial, emissions, None)
+        assessment = assess_target(catalogue, financial, emissions, baseline.total)
     except SourceValidationError as error:
         st.error(f"Report preparation stopped. {error}")
         return
 
-    if financial.rows:
-        first = financial.rows[0]
-        st.markdown(f"**{first['bank_name']}** · Financial reporting date {first['reporting_date']}")
-    st.caption("Legacy sources → Independent target model and gap analysis → Traceable reporting")
-    legacy, ideal, gaps, reporting = st.tabs(TABS, default=TABS[0], key="journey_tab")
+    legacy, standardised, gaps, reporting = st.tabs(TABS, default=TABS[0], key="journey_tab")
     with legacy:
-        _render_legacy(financial, emissions, baseline)
-    with ideal:
-        _render_ideal(catalogue)
+        _legacy(financial, emissions, baseline)
+    with standardised:
+        render_standardised(catalogue, financial, emissions, baseline)
     with gaps:
-        _render_assessment(assessment, baseline)
+        _gap_and_automation(assessment, baseline)
     with reporting:
-        _render_reporting(financial, emissions, baseline)
+        _reporting(financial, emissions, loans)
 
 
 if __name__ == "__main__":

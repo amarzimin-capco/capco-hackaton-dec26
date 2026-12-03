@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from reporting_poc.legacy_model import EMISSIONS_FILE, LOANS_FILE
+from reporting_poc.rules import RULE_LABELS
 from reporting_poc.synthetic_data import DATA_DIR
 from reporting_poc.validation import SourceValidationError
 
@@ -28,6 +29,11 @@ class TargetField:
     mapping_type: str
     grain: str
     required_for_demo: bool
+    rule_id: str | None = None
+
+    @property
+    def rule_description(self) -> str:
+        return RULE_LABELS[self.rule_id] if self.rule_id else self.transformation
 
 
 @dataclass(frozen=True)
@@ -60,6 +66,8 @@ def _parse_field(path: Path, entry: dict, index: int) -> TargetField:
         "mapping_type": MAPPING_ACTIONS[:-1],
         "source_file": ("Derived",) if target.mapping_type == "Derive" else (LOANS_FILE, EMISSIONS_FILE),
     }
+    if target.rule_id is not None and target.rule_id not in RULE_LABELS:
+        raise SourceValidationError(path.name, "rule_id", f"{target.field}: unknown rule {target.rule_id!r}")
     for key, allowed in choices.items():
         if entry[key] not in allowed:
             raise SourceValidationError(path.name, key, f"{target.field}: unexpected value {entry[key]!r}")

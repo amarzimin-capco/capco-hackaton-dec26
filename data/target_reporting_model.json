@@ -1,7 +1,7 @@
 {
   "title": "ISSB Compass — proposed standards-aligned target model",
-  "version": "1.0",
-  "scope": "Single GBP corporate loan portfolio; one reporting period; illustrative IFRS 7 and IFRS S2 extracts",
+  "version": "1.1",
+  "scope": "Single GBP manufacturing corporate-loan portfolio; 30 November 2026; illustrative IFRS 7 and IFRS S2 extracts",
   "disclaimer": "Proposed implementation fields, not a prescribed IFRS schema or compliance checklist. References indicate reporting relevance, not mandatory database columns. Coverage is a prototype complete-case metric, not a compliance score.",
   "references": {
     "IFRS 7": "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-7-financial-instruments-disclosures/",
@@ -47,11 +47,28 @@
       "reporting_relevance": "IFRS 7-inspired risk/exposure analysis; IFRS S2 industry disaggregation",
       "source_file": "ifrs_legacy_financials.csv",
       "source_field": "legacy_industry_code",
-      "transformation": "MFG → Manufacturing; RTL → Retail",
+      "transformation": "Map MFG to Manufacturing",
       "validation": "Known code; approved mapping in production",
       "mapping_type": "Transform",
       "grain": "loan",
-      "required_for_demo": true
+      "required_for_demo": true,
+      "rule_id": "industry_code"
+    },
+    {
+      "field": "manufacturing_subsector",
+      "entity": "Borrower",
+      "definition": "Readable Manufacturing sub-sector",
+      "data_type": "category",
+      "unit": "—",
+      "reporting_relevance": "Internal illustrative breakdown",
+      "source_file": "ifrs_legacy_financials.csv",
+      "source_field": "legacy_subsector_code",
+      "transformation": "Map legacy sub-sector code",
+      "validation": "Known illustrative code",
+      "mapping_type": "Transform",
+      "grain": "loan",
+      "required_for_demo": true,
+      "rule_id": "subsector_code"
     },
     {
       "field": "loan_id",
@@ -129,6 +146,21 @@
       "required_for_demo": true
     },
     {
+      "field": "maturity_date",
+      "entity": "Financial exposure",
+      "definition": "Contractual maturity date when supplied",
+      "data_type": "date",
+      "unit": "ISO 8601",
+      "reporting_relevance": "Internal loan drill-down context",
+      "source_file": "ifrs_legacy_financials.csv",
+      "source_field": "maturity_date",
+      "transformation": "Parse optional ISO date",
+      "validation": "ISO date when supplied",
+      "mapping_type": "Reuse",
+      "grain": "loan",
+      "required_for_demo": false
+    },
+    {
       "field": "scope_1_tco2e",
       "entity": "Financed emissions",
       "definition": "Supplied Scope 1 financed emissions",
@@ -136,12 +168,13 @@
       "unit": "tCO2e",
       "reporting_relevance": "IFRS S2 financed emissions",
       "source_file": "issb_legacy_sustainability.csv",
-      "source_field": "scope_1_financed_emissions_tco2e",
-      "transformation": "Rename; parse numeric; join on loan_id",
-      "validation": "Finite non-negative number; zero valid; null missing",
+      "source_field": "scope_1_financed_emissions",
+      "transformation": "Parse supplied amount and normalise to tCO2e; retain blanks",
+      "validation": "Supported raw unit; finite non-negative number; zero valid; blank remains missing",
       "mapping_type": "Transform",
       "grain": "loan",
-      "required_for_demo": true
+      "required_for_demo": true,
+      "rule_id": "emissions_unit"
     },
     {
       "field": "scope_2_tco2e",
@@ -151,12 +184,13 @@
       "unit": "tCO2e",
       "reporting_relevance": "IFRS S2 financed emissions",
       "source_file": "issb_legacy_sustainability.csv",
-      "source_field": "scope_2_financed_emissions_tco2e",
-      "transformation": "Rename; parse numeric; join on loan_id",
-      "validation": "Finite non-negative number; zero valid; null missing",
+      "source_field": "scope_2_financed_emissions",
+      "transformation": "Parse supplied amount and normalise to tCO2e; retain blanks",
+      "validation": "Supported raw unit; finite non-negative number; zero valid; blank remains missing",
       "mapping_type": "Transform",
       "grain": "loan",
-      "required_for_demo": true
+      "required_for_demo": true,
+      "rule_id": "emissions_unit"
     },
     {
       "field": "scope_3_tco2e",
@@ -166,12 +200,13 @@
       "unit": "tCO2e",
       "reporting_relevance": "IFRS S2 financed emissions",
       "source_file": "issb_legacy_sustainability.csv",
-      "source_field": "scope_3_financed_emissions_tco2e",
-      "transformation": "Rename; parse numeric; join on loan_id",
-      "validation": "Finite non-negative number; zero valid; null missing",
+      "source_field": "scope_3_financed_emissions",
+      "transformation": "Parse supplied amount and normalise to tCO2e; retain blanks",
+      "validation": "Supported raw unit; finite non-negative number; zero valid; blank remains missing",
       "mapping_type": "Transform",
       "grain": "loan",
-      "required_for_demo": true
+      "required_for_demo": true,
+      "rule_id": "emissions_unit"
     },
     {
       "field": "emissions_reporting_year",
@@ -289,6 +324,21 @@
       "source_field": "source_file",
       "transformation": "Rename; join on loan_id",
       "validation": "Retain original filename; null if no source",
+      "mapping_type": "Transform",
+      "grain": "loan",
+      "required_for_demo": true
+    },
+    {
+      "field": "source_emissions_unit",
+      "entity": "Lineage",
+      "definition": "Unit of the original supplied emissions values",
+      "data_type": "string",
+      "unit": "CO2e mass unit",
+      "reporting_relevance": "Internal unit and lineage control",
+      "source_file": "issb_legacy_sustainability.csv",
+      "source_field": "emissions_unit",
+      "transformation": "Retain original unit",
+      "validation": "kgCO2e or tCO2e on a matched row",
       "mapping_type": "Transform",
       "grain": "loan",
       "required_for_demo": true

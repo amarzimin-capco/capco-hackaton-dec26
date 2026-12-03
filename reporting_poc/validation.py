@@ -65,7 +65,11 @@ def validate_source_ids(financial: SourceTable, emissions: SourceTable) -> None:
         )
 
 
-def reconcile_exposure(financial: SourceTable, reported_exposure_gbp: Decimal) -> None:
+def reconcile_exposure(financial: SourceTable, reported_exposure_gbp: Decimal, loan_count: int) -> None:
+    if len(financial.rows) != loan_count:
+        raise SourceValidationError(
+            financial.filename, "loan_id", f"source has {len(financial.rows)} loans but model has {loan_count}"
+        )
     source_exposure = sum((Decimal(row["gross_exposure_gbp"]) for row in financial.rows), Decimal(0))
     if source_exposure != reported_exposure_gbp:
         raise SourceValidationError(

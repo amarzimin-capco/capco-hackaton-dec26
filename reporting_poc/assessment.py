@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from reporting_poc.legacy_model import SourceTable
+from reporting_poc.reporting import ExposureSummary
 from reporting_poc.target_model import TargetCatalogue, TargetField
 
 
@@ -15,17 +16,27 @@ class FieldAssessment:
     total_loan_count: int
     missing_loan_ids: tuple[str, ...]
     recommendation: str
+    computable: bool | None = None
 
 
 def assess_target(
-    catalogue: TargetCatalogue, financial: SourceTable, emissions: SourceTable
+    catalogue: TargetCatalogue, financial: SourceTable, emissions: SourceTable, summary: ExposureSummary | None = None
 ) -> tuple[FieldAssessment, ...]:
     loan_ids = set(financial.by_loan_id())
     sources = {source.filename: source for source in (financial, emissions)}
     rows = []
     for target in catalogue.fields:
         if target.mapping_type == "Derive":
-            rows.append(FieldAssessment(target, "Derive", None, None, len(loan_ids), (), "Apply the reporting rule."))
+            computable = None
+            if summary is not None and target.grain == "portfolio":
+                computable = {
+                    "covered_exposure_gbp": True,
+                    "coverage_pct": summary.coverage_percent is not None,
+                    "total_financed_emissions_tco2e": summary.financed_emissions.total_tco2e is not None,
+                }.get(target.field)
+            rows.append(FieldAssessment(
+                target, "Derive", None, None, len(loan_ids), (), "Apply the reporting rule.", computable
+            ))
             continue
 
         source = sources[target.source_file]
@@ -38,7 +49,7 @@ def assess_target(
         populated = {
             row["loan_id"].strip()
             for row in source.rows
-            if row[target.source_field].strip() and row["loan_id"].strip() in loan_ids
+            if row[target.source_field].strip() != "" and row["loan_id"].strip() in loan_ids
         }
         missing = tuple(sorted(loan_ids - populated))
         actions = []
@@ -69,7 +80,8 @@ AUTOMATION_OPPORTUNITIES = (
         "Validate each source before joining and report exact errors.", "Implemented", "Correct errors at source."
     ),
     AutomationOpportunity(
-        "Industry mapping", "Translate inconsistent legacy codes.", "Apply the MFG and RTL lookup.",
+        "Code mapping and unit conversion", "Compare legacy codes and mixed emissions units.",
+        "Translate Manufacturing sub-sector codes and convert kgCO2e to tCO2e.",
         "Implemented", "Production needs an approved industry and asset-class mapping."
     ),
     AutomationOpportunity(

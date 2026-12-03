@@ -5,18 +5,18 @@ from dataclasses import dataclass
 LOANS_FILE = "ifrs_legacy_financials.csv"
 EMISSIONS_FILE = "issb_legacy_sustainability.csv"
 SCOPE_COLUMNS = (
-    "scope_1_financed_emissions_tco2e",
-    "scope_2_financed_emissions_tco2e",
-    "scope_3_financed_emissions_tco2e",
+    "scope_1_financed_emissions",
+    "scope_2_financed_emissions",
+    "scope_3_financed_emissions",
 )
 LOAN_COLUMNS = (
     "source_file", "source_record_id", "bank_id", "bank_name", "portfolio_year",
     "reporting_date", "loan_id", "borrower_id", "borrower_name", "legacy_industry_code",
-    "asset_class", "gross_exposure_gbp", "currency",
+    "legacy_subsector_code", "asset_class", "gross_exposure_gbp", "currency", "maturity_date",
 )
 EMISSIONS_COLUMNS = (
     "source_file", "source_record_id", "bank_id", "portfolio_year", "loan_id",
-    "emissions_reporting_year", *SCOPE_COLUMNS, "emissions_data_source",
+    "emissions_reporting_year", *SCOPE_COLUMNS, "emissions_unit", "emissions_data_source",
     "verification_status", "calculation_method",
 )
 

@@ -47,29 +47,37 @@ uv run --locked python -m unittest discover -s tests -v
 
 ## Demo inputs and journey
 
-The inputs describe fictional Meridian Bank UK’s 2026 GBP corporate-loan portfolio as at 30 November.
+ISSB Compass v3 uses one fictional Meridian Bank UK Manufacturing portfolio as at 30 November 2026. The four sub-sectors are Industrial machinery, Metals and fabricated products, Automotive components, and Packaging and materials. The codes and breakdowns are illustrative.
 
-- [Financial CSV](data/ifrs_legacy_financials.csv) contains three loans, their gross exposure, legacy industry codes and source record IDs.
-- [Sustainability CSV](data/issb_legacy_sustainability.csv) contains two pre-calculated financed-emissions records with source and review metadata.
-- [Target catalogue](data/target_reporting_model.json) defines 24 implementation elements independently of the CSV columns.
+- [Financial CSV](data/ifrs_legacy_financials.csv) contains 12 funded GBP corporate loans with gross exposure, legacy sub-sector codes, maturity dates and source IDs.
+- [Sustainability CSV](data/issb_legacy_sustainability.csv) contains 11 pre-calculated financed-emissions records. Two use kgCO₂e. Loan `LN-2026-002` has no record, and `LN-2026-007` has a blank Scope 3 cell.
+- [Target catalogue](data/target_reporting_model.json) independently defines 27 elements, including the manufacturing sub-sector, maturity date and original emissions unit.
 
-Start in **Legacy data** to inspect the two sources. **Ideal data model** shows the proposed entities, relationships and field definitions. **Gap & automation** compares each target element with source column availability and distinct-loan completeness. The nine incomplete fields all link to missing emissions for `LN-2026-002`. **Reporting** uses one industry filter for both extracts, the gap list and source trace. See the [presenter’s guide](PRESENTER_GUIDE.md) for the three-minute walkthrough and fallback.
+Start in **Legacy data** to inspect the raw extracts. **Standardised model** follows the inputs through the rules into one canonical row per loan. In the explorer, use `005` for unit conversion, `001` for a valid zero, `002` for a missing record and `007` for a partial record. The left join retains 12 loans and £1.5m. An inner join would retain 11 and £1.3m.
 
-| View | Gross exposure | Covered exposure | Coverage | Supplied emissions | Loan gaps |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Baseline, All | £600,000 | £400,000 | 66.7% | 100.0 tCO₂e | 1 |
-| Baseline, Manufacturing | £300,000 | £100,000 | 33.3% | 60.0 tCO₂e | 1 |
-| Baseline, Retail | £300,000 | £300,000 | 100.0% | 40.0 tCO₂e | 0 |
-| Simulated, All | £600,000 | £600,000 | 100.0% | 200.0 tCO₂e | 0 |
-| Simulated, Manufacturing | £300,000 | £300,000 | 100.0% | 160.0 tCO₂e | 0 |
+**Gap & automation** distinguishes structural availability, loan-level completeness and evidence review. **Reporting** applies one sub-sector filter to both extracts, the four charts, the gap list and the loan trace. See the [presenter’s guide](PRESENTER_GUIDE.md) for the three-minute walkthrough, browser checks and fallback.
 
-The baseline scope totals are **24.0 / 4.0 / 72.0 tCO₂e**. Coverage is gross exposure with all three numeric scopes supplied divided by gross exposure in the selected view. Zero is a supplied value. A missing row or a blank scope excludes the loan from covered exposure while keeping its full balance in gross exposure. A zero denominator displays as `N/A`.
+## Expected results
+
+| Baseline selection | Loans complete | Gross exposure | Covered exposure | Uncovered exposure | Exposure coverage | Supplied emissions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All manufacturing | 10/12 | £1,500,000 | £1,200,000 | £300,000 | 80.0% | 672.0 tCO₂e |
+| Industrial machinery | 2/3 | £600,000 | £400,000 | £200,000 | 66.7% | 207.0 tCO₂e |
+| Metals and fabricated products | 3/3 | £350,000 | £350,000 | £0 | 100.0% | 234.0 tCO₂e |
+| Automotive components | 2/3 | £300,000 | £200,000 | £100,000 | 66.7% | 132.0 tCO₂e |
+| Packaging and materials | 3/3 | £250,000 | £250,000 | £0 | 100.0% | 99.0 tCO₂e |
+
+Baseline scope totals are **193.0 / 46.0 / 433.0 tCO₂e**. The 11 matched records yield 10 complete loans. Scope 1 and Scope 2 each have 11 supplied values, and Scope 3 has 10. The two affected loans account for £300,000 in uncovered exposure.
+
+**Simulate supplied missing data** adds all three scopes (30.0 / 10.0 / 60.0 tCO₂e) to `002` and only Scope 3 (44.0 tCO₂e) to `007`. The original scopes and source evidence remain available in the trace. With **All manufacturing** selected, the simulation reaches **12/12 complete loans, 100.0% exposure coverage and 842.0 tCO₂e** at £1.5m gross exposure. Reset returns Reporting to the original values. Legacy data, Standardised model and Gap & automation show the original baseline throughout.
 
 ## Validation and scope
 
-The app stops before rendering reports if a source has missing columns, blank keys, duplicate loan or source record IDs, an unknown industry code, invalid amounts, or emissions with no matching loan. The error identifies the source, field and affected value or record. Gross exposures are reconciled to the financial CSV. The scenario adds hypothetical values in memory and keeps original evidence and the baseline assessment separate.
+Exposure coverage divides gross exposure for loans with all three numeric scopes by all gross exposure in the selection. Zero counts as supplied. Partial scopes remain visible at loan level. Complete-case emissions totals include only covered loans. A zero exposure denominator or a selection with no covered emissions displays as unavailable for the affected measure.
 
-The extracts are illustrative. The 24-field catalogue is a proposed technical model, and coverage measures data completeness for this demo. Financed-emissions calculation, evidence verification, methodology approval, regulatory interpretation and disclosure sign-off happen outside the prototype. `MFG` and `RTL` are synthetic legacy codes. Production use would require approved industry and asset-class classifications and mapping governance.
+The app reconciles the row count and gross exposure to the financial CSV. It stops before reporting on invalid columns, blank or duplicate keys, unmatched emissions IDs, invalid amounts, unknown codes or units, or mismatched reporting context. Errors identify the source, field and affected value or record.
+
+The extracts are illustrative. The catalogue is a proposed technical model. Financed-emissions calculation, evidence verification, methodology approval, regulatory interpretation and disclosure sign-off happen outside the prototype. Production use requires approved industry and asset-class classifications.
 
 ## References
 
