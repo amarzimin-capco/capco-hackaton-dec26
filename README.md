@@ -29,11 +29,23 @@ The challenge is to develop a proof of concept that uses synthetic data to visua
 
 ## Local setup
 
-With `uv` installed, run these commands from the repository root:
+With `uv` installed, run these commands from the repository root to install the locked dependencies and start the local demo.
 
 ```sh
 uv sync --locked
-uv run --locked python -m reporting_poc.app
+uv run --locked python -m streamlit run reporting_poc/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-The entry point prints a startup message. The `reporting_poc` package contains placeholders for synthetic data, legacy and standards-aligned models, mapping, validation and reconciliation, and gap analysis.
+Open <http://127.0.0.1:8501> if your browser does not open automatically.
+
+## What the demo shows
+
+Two synthetic CSVs describe a fictional 2026 lending portfolio. The app matches the loan and emissions records, maps legacy industry codes to readable labels, and uses the resulting model for two illustrative reports. Select an industry to filter the reports, see its emissions gaps and compare each mapped loan with its source records.
+
+The starting view shows **£600,000** in drawn loan exposure, **66.7%** emissions coverage and one missing emissions record affecting **£200,000** of exposure. The [presenter's guide](docs/hackathon-demo.md) includes the three-minute walkthrough, expected figures and source references.
+
+## Run the tests
+
+```sh
+uv run --locked python -m unittest discover -s tests -v
+```
