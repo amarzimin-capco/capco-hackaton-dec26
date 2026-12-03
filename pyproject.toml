@@ -1,0 +1,7 @@
+[project]
+name = "capco-hackaton-dec26"
+version = "0.1.0"
+description = "IFRS and ISSB reporting proof of concept using synthetic data"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []

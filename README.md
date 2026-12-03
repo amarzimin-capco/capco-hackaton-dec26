@@ -27,5 +27,13 @@ The challenge is to develop a proof of concept that uses synthetic data to visua
 
 - Bespoke reporting processes that create duplication and barriers to standardisation
 
+## Local setup
 
+With `uv` installed, run these commands from the repository root:
 
+```sh
+uv sync --locked
+uv run --locked python -m reporting_poc.app
+```
+
+The entry point prints a startup message. The `reporting_poc` package contains placeholders for synthetic data, legacy and standards-aligned models, mapping, validation and reconciliation, and gap analysis.
